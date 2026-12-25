@@ -168,7 +168,7 @@ func runTestCommandOnBase(sctx *pipeline.StepContext, testCmd, baseSHA string) (
 	}
 	env := stepEnvironment(sctx)
 	if prepareCmd := strings.TrimSpace(sctx.Config.Commands.Prepare); prepareCmd != "" {
-		output, exitCode, err := runShellCommandWithPriority(ctx, checkout, env, prepareCmd, sctx.Config.CommandOverrides["prepare"].Nice)
+		output, exitCode, err := runWrappedShellCommand(ctx, sctx.Config.ExecWrapper, checkout, env, prepareCmd, sctx.Config.CommandOverrides["prepare"].Nice)
 		if err := exceeded(); err != nil {
 			return "", 0, err
 		}
@@ -188,7 +188,7 @@ func runTestCommandOnBase(sctx *pipeline.StepContext, testCmd, baseSHA string) (
 			return "", 0, fmt.Errorf("clean base preparation changes: %w", err)
 		}
 	}
-	output, exitCode, err := runShellCommandWithPriority(ctx, checkout, env, testCmd, sctx.Config.CommandOverrides["test"].Nice)
+	output, exitCode, err := runWrappedShellCommand(ctx, sctx.Config.ExecWrapper, checkout, env, testCmd, sctx.Config.CommandOverrides["test"].Nice)
 	if err := exceeded(); err != nil {
 		return "", 0, err
 	}

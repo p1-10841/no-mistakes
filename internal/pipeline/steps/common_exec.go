@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kunchenguid/no-mistakes/internal/execwrap"
 	"github.com/kunchenguid/no-mistakes/internal/git"
 	"github.com/kunchenguid/no-mistakes/internal/pipeline"
 	"github.com/kunchenguid/no-mistakes/internal/safeurl"
@@ -336,7 +337,7 @@ func runShellCommand(ctx context.Context, dir, cmdStr string) (string, int, erro
 }
 
 func runStepShellCommand(sctx *pipeline.StepContext, cmdStr string) (string, int, error) {
-	return runShellCommandWithProcessEnv(sctx.Ctx, sctx.WorkDir, stepEnvironment(sctx), cmdStr)
+	return runWrappedShellCommand(sctx.Ctx, sctx.Config.ExecWrapper, sctx.WorkDir, stepEnvironment(sctx), cmdStr, 0)
 }
 
 func runShellCommandWithEnv(ctx context.Context, dir string, env []string, cmdStr string) (string, int, error) {
@@ -351,6 +352,12 @@ func runShellCommandWithProcessEnv(ctx context.Context, dir string, env []string
 }
 
 func runShellCommandWithPriority(ctx context.Context, dir string, env []string, cmdStr string, nice int) (string, int, error) {
+	return runWrappedShellCommand(ctx, "", dir, env, cmdStr, nice)
+}
+
+// runWrappedShellCommand runs a repository command under the global
+// exec_wrapper. Every command taken from repository config goes through here.
+func runWrappedShellCommand(ctx context.Context, wrapper, dir string, env []string, cmdStr string, nice int) (string, int, error) {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
 		cmd = exec.CommandContext(ctx, "cmd.exe", "/c", cmdStr)
@@ -366,6 +373,9 @@ func runShellCommandWithPriority(ctx context.Context, dir string, env []string, 
 		}
 		// Run the already-resolved shell under nice with the same arguments.
 		cmd = exec.CommandContext(ctx, "nice", append([]string{"-n", strconv.Itoa(nice), cmd.Path}, cmd.Args[1:]...)...)
+	}
+	if err := execwrap.Apply(cmd, wrapper, execwrap.Invocation{Role: execwrap.RoleCommand, Dir: dir}); err != nil {
+		return "", -1, fmt.Errorf("exec wrapper: %w", err)
 	}
 	shellenv.ConfigureCooperativeShellCommand(cmd)
 	cmd.Dir = dir

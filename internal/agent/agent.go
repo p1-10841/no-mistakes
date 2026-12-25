@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/kunchenguid/no-mistakes/internal/agentcfg"
+	"github.com/kunchenguid/no-mistakes/internal/execwrap"
 	"github.com/kunchenguid/no-mistakes/internal/runenv"
 	"github.com/kunchenguid/no-mistakes/internal/types"
 )
@@ -60,6 +61,9 @@ type RunOpts struct {
 	// review-fix, test-evidence, ...). The review-role router uses review and
 	// review-fix to select a harness; concrete adapters ignore it.
 	Purpose string
+	// EvidenceRoot is the managed evidence directory, the one location outside
+	// CWD the agent may write. WithSteering sets it; exec_wrapper receives it.
+	EvidenceRoot string
 	// Round is the 1-based review-loop round this invocation belongs to, or 0
 	// when the caller does not number rounds. The review-role router uses it to
 	// apply an operator-configured later-round role override; concrete adapters
@@ -328,7 +332,10 @@ type InvocationWorkload struct {
 // targets, to raw ACP agent commands.
 type Options struct {
 	ACPRegistryOverrides map[string]string
-	Environment          runenv.Overlay
+	// ExecWrapper is the global exec_wrapper: the program every agent process
+	// runs under. Only adapters that apply it may launch while it is set.
+	ExecWrapper string
+	Environment runenv.Overlay
 	// DisableProjectSettings, when true, asks a supported adapter (codex,
 	// claude, pi, and the acp:omp target) to launch with the target repo's
 	// project-level agent settings/instructions suppressed. It is the resolved,
@@ -1357,6 +1364,18 @@ func NewWithOptions(name types.AgentName, bin string, extraArgs []string, opts O
 	if err := agentcfg.Validate(name, opts.Profile); err != nil {
 		return nil, err
 	}
+	if err := execwrap.Validate(opts.ExecWrapper); err != nil {
+		return nil, err
+	}
+	// Fail closed: an adapter that does not apply the wrapper would run
+	// unconfined while the operator believes every agent is wrapped.
+	if opts.ExecWrapper != "" {
+		switch name {
+		case types.AgentClaude, types.AgentCodex, types.AgentAntigravity:
+		default:
+			return nil, fmt.Errorf("agent %q does not support exec_wrapper; use claude, codex or antigravity, or unset exec_wrapper in ~/.no-mistakes/config.yaml", name)
+		}
+	}
 	if target, ok := types.ACPTargetFor(name); ok {
 		rawCommand := types.ACPRawCommand(target, opts.ACPRegistryOverrides)
 		return &acpxAgent{bin: bin, target: target, rawCommand: rawCommand, model: opts.Profile.Model, disableProjectSettings: opts.DisableProjectSettings, subprocessContext: newSubprocessContext(opts.Environment)}, nil
@@ -1371,11 +1390,13 @@ func NewWithOptions(name types.AgentName, bin string, extraArgs []string, opts O
 		merged = append(merged, mapped...)
 		extraArgs = merged
 	}
+	subprocess := newSubprocessContext(opts.Environment)
+	subprocess.execWrapper = opts.ExecWrapper
 	switch name {
 	case types.AgentClaude:
-		return &claudeAgent{bin: bin, extraArgs: extraArgs, disableProjectSettings: opts.DisableProjectSettings, subprocessContext: newSubprocessContext(opts.Environment)}, nil
+		return &claudeAgent{bin: bin, extraArgs: extraArgs, disableProjectSettings: opts.DisableProjectSettings, subprocessContext: subprocess}, nil
 	case types.AgentCodex:
-		return &codexAgent{bin: bin, extraArgs: extraArgs, disableProjectSettings: opts.DisableProjectSettings, subprocessContext: newSubprocessContext(opts.Environment)}, nil
+		return &codexAgent{bin: bin, extraArgs: extraArgs, disableProjectSettings: opts.DisableProjectSettings, subprocessContext: subprocess}, nil
 	case types.AgentGrok:
 		return &grokAgent{bin: bin, extraArgs: extraArgs, disableProjectSettings: opts.DisableProjectSettings, subprocessContext: newSubprocessContext(opts.Environment)}, nil
 	case types.AgentRovoDev:
@@ -1392,7 +1413,7 @@ func NewWithOptions(name types.AgentName, bin string, extraArgs []string, opts O
 	case types.AgentCopilot:
 		return &copilotAgent{bin: bin, extraArgs: extraArgs, subprocessContext: newSubprocessContext(opts.Environment)}, nil
 	case types.AgentAntigravity:
-		return &antigravityAgent{bin: bin, extraArgs: extraArgs, subprocessContext: newSubprocessContext(opts.Environment)}, nil
+		return &antigravityAgent{bin: bin, extraArgs: extraArgs, subprocessContext: subprocess}, nil
 	default:
 		return nil, fmt.Errorf("unknown agent %q; valid options: auto, claude, codex, grok, rovodev, opencode, pi, copilot, cursor, devin, antigravity, acp:<target> (set 'agent' in ~/.no-mistakes/config.yaml)", name)
 	}

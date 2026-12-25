@@ -220,6 +220,28 @@ acp_registry_overrides:
   devin: devin acp --model <slug>
 ```
 
+### exec_wrapper
+
+Absolute path to a program that runs every agent and every repository command, for example an operating-system sandbox.
+
+|         |                 |
+| ------- | --------------- |
+| Type    | `string`        |
+| Default | Empty (disabled) |
+
+`no-mistakes` starts each process as:
+
+```text
+<exec_wrapper> --role=agent|command --agent=<name> --purpose=<duty> --dir=<cwd> --evidence=<dir> -- <program> <args...>
+```
+
+- `--agent`, `--purpose` and `--evidence` are empty when they do not apply. `--evidence` names the one directory outside `--dir` that the process may need to write.
+- The wrapper inherits the daemon's environment, including forge credentials, and decides what reaches the wrapped program.
+- Git, push, PR and CI operations of the pipeline itself are not wrapped.
+- There is no unwrapped fallback. A wrapper that is missing or exits with an error fails the step.
+- Only `claude`, `codex` and `antigravity` support it. Any other agent is refused while it is set.
+- It is global only: repository config can neither set nor disable it.
+
 ### agent_path_override
 
 Custom binary paths for native agents.

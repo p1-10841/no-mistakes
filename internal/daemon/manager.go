@@ -444,6 +444,7 @@ func newConfiguredAgent(ctx context.Context, cfg *config.Config, evidenceRoot st
 	for _, name := range agents {
 		next, err := agent.NewWithOptions(name, cfg.AgentPathFor(name), cfg.AgentArgsFor(name), agent.Options{
 			ACPRegistryOverrides:   cfg.ACPRegistryOverrides,
+			ExecWrapper:            cfg.ExecWrapper,
 			DisableProjectSettings: cfg.DisableProjectSettings,
 			Profile:                cfg.AgentProfileFor(name),
 			Environment:            environment,

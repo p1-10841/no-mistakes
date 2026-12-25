@@ -232,3 +232,19 @@ func TestDefaultConfigYAML_DocumentsAgentConfig(t *testing.T) {
 		}
 	}
 }
+
+// exec_wrapper confines the code a repository submits, so no repository
+// config, trusted or pushed, may set or clear it.
+func TestExecWrapperIsGlobalOnly(t *testing.T) {
+	global := writeGlobalConfig(t, "agent: codex\nexec_wrapper: /opt/cabin\n")
+	repo, err := LoadRepoFromBytes([]byte("exec_wrapper: \"\"\n"))
+	if err != nil {
+		repo = &RepoConfig{}
+	}
+	if got := Merge(global, repo).ExecWrapper; got != "/opt/cabin" {
+		t.Errorf("repository config changed exec_wrapper to %q", got)
+	}
+	if err := loadGlobalConfigError(t, "agent: codex\nexec_wrapper: ./cabin\n"); err == nil {
+		t.Error("a relative exec_wrapper must be refused at load")
+	}
+}

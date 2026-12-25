@@ -19,6 +19,7 @@ import (
 
 	"github.com/kunchenguid/no-mistakes/internal/agentcfg"
 	"github.com/kunchenguid/no-mistakes/internal/evidence"
+	"github.com/kunchenguid/no-mistakes/internal/execwrap"
 	"github.com/kunchenguid/no-mistakes/internal/types"
 	"github.com/kunchenguid/no-mistakes/internal/winproc"
 	"github.com/kunchenguid/no-mistakes/internal/worktrees"
@@ -178,14 +179,18 @@ const (
 
 // GlobalConfig represents ~/.no-mistakes/config.yaml.
 type GlobalConfig struct {
-	SourceYAML           []byte              `yaml:"-"`
-	Agent                types.AgentName     `yaml:"agent"`
-	Agents               []types.AgentName   `yaml:"-"`
-	ACPXPath             string              `yaml:"acpx_path"`
-	ForgejoAXIPath       string              `yaml:"forgejo_axi_path"`
-	ACPRegistryOverrides map[string]string   `yaml:"acp_registry_overrides"`
-	AgentPathOverride    map[string]string   `yaml:"agent_path_override"`
-	AgentArgsOverride    map[string][]string `yaml:"agent_args_override"`
+	SourceYAML           []byte            `yaml:"-"`
+	Agent                types.AgentName   `yaml:"agent"`
+	Agents               []types.AgentName `yaml:"-"`
+	ACPXPath             string            `yaml:"acpx_path"`
+	ForgejoAXIPath       string            `yaml:"forgejo_axi_path"`
+	ACPRegistryOverrides map[string]string `yaml:"acp_registry_overrides"`
+	// ExecWrapper is an absolute path to a program that runs every agent and
+	// repository command (exec_wrapper). Global only: a repository must never
+	// choose, change or disable what confines its own code.
+	ExecWrapper       string              `yaml:"exec_wrapper"`
+	AgentPathOverride map[string]string   `yaml:"agent_path_override"`
+	AgentArgsOverride map[string][]string `yaml:"agent_args_override"`
 	// AgentConfig is the harness-neutral per-agent tuning map (agent_config):
 	// model and reasoning effort stated once in a common spelling, mapped down
 	// to each harness's own mechanism by internal/agentcfg. It is additive to
@@ -297,6 +302,7 @@ type globalConfigRaw struct {
 	ACPXPath                  string                     `yaml:"acpx_path"`
 	ForgejoAXIPath            string                     `yaml:"forgejo_axi_path"`
 	ACPRegistryOverrides      map[string]string          `yaml:"acp_registry_overrides"`
+	ExecWrapper               string                     `yaml:"exec_wrapper"`
 	AgentPathOverride         map[string]string          `yaml:"agent_path_override"`
 	AgentArgsOverride         map[string][]string        `yaml:"agent_args_override"`
 	AgentConfig               map[string]agentProfileRaw `yaml:"agent_config"`
@@ -930,6 +936,7 @@ type Config struct {
 	ACPXPath              string
 	ForgejoAXIPath        string
 	ACPRegistryOverrides  map[string]string
+	ExecWrapper           string
 	AgentPathOverride     map[string]string
 	AgentArgsOverride     map[string][]string
 	AgentConfig           map[string]agentcfg.Profile
@@ -1678,6 +1685,10 @@ session_reuse: true
 # Log level for daemon output
 # Options: debug, info, warn, error
 log_level: info
+
+# Run every agent and repository command under this program (optional, absolute
+# path). It receives the role, agent, purpose, directory and command.
+# exec_wrapper: /usr/local/bin/my-sandbox
 
 # Override native agent binary paths (optional)
 # agent_path_override:
@@ -2810,6 +2821,10 @@ func LoadGlobalFromBytes(data []byte) (*GlobalConfig, error) {
 	if raw.ACPRegistryOverrides != nil {
 		cfg.ACPRegistryOverrides = raw.ACPRegistryOverrides
 	}
+	if err := execwrap.Validate(raw.ExecWrapper); err != nil {
+		return nil, fmt.Errorf("parse global config: %w", err)
+	}
+	cfg.ExecWrapper = raw.ExecWrapper
 	if raw.AgentPathOverride != nil {
 		cfg.AgentPathOverride = raw.AgentPathOverride
 	}
@@ -4174,6 +4189,7 @@ func merge(global *GlobalConfig, repo *RepoConfig, override *RepositoryOverride)
 		ACPXPath:                  global.ACPXPath,
 		ForgejoAXIPath:            global.ForgejoAXIPath,
 		ACPRegistryOverrides:      global.ACPRegistryOverrides,
+		ExecWrapper:               global.ExecWrapper,
 		AgentPathOverride:         global.AgentPathOverride,
 		AgentArgsOverride:         global.AgentArgsOverride,
 		AgentConfig:               global.AgentConfig,

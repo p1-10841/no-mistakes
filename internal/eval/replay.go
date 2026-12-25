@@ -262,6 +262,7 @@ func replayOne(ctx context.Context, store *Store, c Case, session Session, candi
 	// replay cannot inherit the capturing machine's own pins.
 	baseAgent, err := agent.NewWithOptions(candidate.Agent, cfg.AgentPathFor(candidate.Agent), nil, agent.Options{
 		ACPRegistryOverrides:   cfg.ACPRegistryOverrides,
+		ExecWrapper:            cfg.ExecWrapper,
 		DisableProjectSettings: cfg.DisableProjectSettings,
 		Profile:                candidate.Profile(),
 	})

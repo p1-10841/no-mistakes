@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"os/exec"
+
+	"github.com/kunchenguid/no-mistakes/internal/execwrap"
 	"github.com/kunchenguid/no-mistakes/internal/git"
 	"github.com/kunchenguid/no-mistakes/internal/runenv"
 )
@@ -32,10 +35,22 @@ const CompactAdviserDisableEnvVar = "COMPACT_ADVISER_DISABLE"
 // adapter, including persistent server-backed adapters.
 type subprocessContext struct {
 	environment runenv.Overlay
+	execWrapper string
 }
 
 func newSubprocessContext(environment runenv.Overlay) subprocessContext {
 	return subprocessContext{environment: environment.Clone()}
+}
+
+// wrap puts cmd under the operator's exec_wrapper, when one is configured.
+func (c subprocessContext) wrap(cmd *exec.Cmd, name string, opts RunOpts) error {
+	return execwrap.Apply(cmd, c.execWrapper, execwrap.Invocation{
+		Role:     execwrap.RoleAgent,
+		Agent:    name,
+		Purpose:  opts.Purpose,
+		Dir:      opts.CWD,
+		Evidence: opts.EvidenceRoot,
+	})
 }
 
 func (c subprocessContext) gitSafeEnv(dir string, extra ...[]string) []string {

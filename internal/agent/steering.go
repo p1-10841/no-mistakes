@@ -52,13 +52,15 @@ func WorktreeSteering(evidenceRoot string) string {
 // steeredAgent wraps an Agent and prepends the steering preamble to each prompt.
 type steeredAgent struct {
 	Agent
-	preamble string
+	preamble     string
+	evidenceRoot string
 }
 
 // Run prepends the worktree steering preamble before delegating to the
 // wrapped agent. All other RunOpts fields pass through unchanged.
 func (s steeredAgent) Run(ctx context.Context, opts RunOpts) (*Result, error) {
 	opts.Prompt = s.preamble + opts.Prompt
+	opts.EvidenceRoot = s.evidenceRoot
 	return s.Agent.Run(ctx, opts)
 }
 
@@ -89,5 +91,5 @@ func WithSteering(a Agent, evidenceRoot string) Agent {
 	if _, ok := a.(steeredAgent); ok {
 		return a
 	}
-	return steeredAgent{Agent: a, preamble: WorktreeSteering(evidenceRoot)}
+	return steeredAgent{Agent: a, preamble: WorktreeSteering(evidenceRoot), evidenceRoot: evidenceRoot}
 }

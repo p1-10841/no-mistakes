@@ -101,6 +101,9 @@ func (a *codexAgent) runOnce(ctx context.Context, opts RunOpts) (*Result, error)
 	cmd.Dir = opts.CWD
 	cmd.Stdin = strings.NewReader(opts.Prompt)
 	cmd.Env = a.gitSafeEnv(opts.CWD, opts.Env)
+	if err := a.wrap(cmd, "codex", opts); err != nil {
+		return nil, fmt.Errorf("codex exec wrapper: %w", err)
+	}
 	shellenv.ConfigureShellCommand(cmd)
 
 	var stderrBuf []byte
