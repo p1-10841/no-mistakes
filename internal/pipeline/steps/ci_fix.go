@@ -247,6 +247,16 @@ func (s *CIStep) autoFixCI(sctx *pipeline.StepContext, host scm.Host, pr *scm.PR
 		promptBaseSHA = rebaseBaseSHA
 	}
 
+	// Under exec_wrapper the agent cannot write the Git directory, so the
+	// pipeline rebases here and the agent is left with what remains to repair.
+	rebasedByPipeline := rebase && agentsAreWrapped(sctx)
+	if rebasedByPipeline {
+		if err := rebaseWithAgent(ctx, sctx, rebaseBaseSHA); err != nil {
+			return ciRepairResult{}, fmt.Errorf("rebase PR onto base: %w", err)
+		}
+	}
+	agentRebases := rebase && !rebasedByPipeline
+
 	const maxLogBytes = 32 * 1024
 	var logOutput string
 	if host.Capabilities().FailedCheckLogs {
@@ -260,13 +270,13 @@ func (s *CIStep) autoFixCI(sctx *pipeline.StepContext, host scm.Host, pr *scm.PR
 	var promptIntro string
 	var promptRules string
 	switch {
-	case len(failingNames) > 0 && mergeConflict:
+	case len(failingNames) > 0 && mergeConflict && agentRebases:
 		promptIntro = "The following CI checks have failed and the PR has merge conflicts with the base branch. Diagnose and fix the CI issues, then rebase onto the base branch and resolve the merge conflicts."
 		promptRules = ciFailingCheckFixRules
-	case mergeConflict:
+	case mergeConflict && agentRebases:
 		promptIntro = "The PR has merge conflicts with the base branch. Rebase onto the base branch and resolve the merge conflicts."
 		promptRules = ciMergeConflictFixRules
-	case targets.BehindBase && len(failingNames) == 0:
+	case targets.BehindBase && agentRebases && len(failingNames) == 0:
 		promptIntro = "The PR has no merge conflicts, but it is behind a base branch that requires branches to be up to date before merging. Rebase onto the base branch, resolving any conflicts the rebase reports."
 		promptRules = ciMergeConflictFixRules
 	case len(failingNames) == 0:
@@ -296,10 +306,13 @@ Context:
 		sctx.Run.HeadSHA,
 		pr.Number,
 		strings.Join(failingNames, ", "),
-		mergeConflict,
+		mergeConflict && agentRebases,
 		promptRules,
 	)
-	if rebase {
+	if rebasedByPipeline {
+		prompt += "\n- The branch is already rebased onto the base commit. Do not rebase it, and do not run commands that write the Git directory."
+	}
+	if agentRebases {
 		prompt += fmt.Sprintf("\n- rebase target commit: %s", rebaseBaseSHA)
 	}
 	if logOutput != "" {
@@ -324,23 +337,28 @@ CI logs:
 	prompt += executionContextPromptSection(sctx.WorkDir)
 	prompt = fixerPrompt(testguidance.LateRepairPrompt(string(s.Name()), prompt))
 
-	sctx.Log("running agent to fix CI issues...")
-	result, err := sctx.RunAgentContext(ctx, agent.RunOpts{
-		Prompt:     prompt,
-		CWD:        sctx.WorkDir,
-		JSONSchema: ciFixConclusionSchema,
-		OnChunk:    sctx.LogChunk,
-	})
-	if err != nil {
-		if !errors.Is(err, context.Canceled) && !errors.Is(err, pipeline.ErrAgentTimeout) {
-			err = fmt.Errorf("%w: %w", errCIFixAgentCrash, err)
+	var result *agent.Result
+	conclusion := ciFixConclusion{Summary: "rebase onto the base branch"}
+	if !rebasedByPipeline || !targets.onlyRebase() {
+		sctx.Log("running agent to fix CI issues...")
+		result, err = sctx.RunAgentContext(ctx, agent.RunOpts{
+			Prompt:     prompt,
+			CWD:        sctx.WorkDir,
+			JSONSchema: ciFixConclusionSchema,
+			OnChunk:    sctx.LogChunk,
+		})
+		if err != nil {
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, pipeline.ErrAgentTimeout) {
+				err = fmt.Errorf("%w: %w", errCIFixAgentCrash, err)
+			}
+			return ciRepairResult{}, fmt.Errorf("agent CI fix: %w", err)
 		}
-		return ciRepairResult{}, fmt.Errorf("agent CI fix: %w", err)
-	}
 
-	conclusion, conclusionErr := extractCIFixConclusion(result)
-	if conclusionErr != nil {
-		sctx.Log(fmt.Sprintf("warning: could not parse CI repair conclusion: %v", conclusionErr))
+		var conclusionErr error
+		conclusion, conclusionErr = extractCIFixConclusion(result)
+		if conclusionErr != nil {
+			sctx.Log(fmt.Sprintf("warning: could not parse CI repair conclusion: %v", conclusionErr))
+		}
 	}
 	if rebase {
 		s.replayBase = rebaseBaseSHA

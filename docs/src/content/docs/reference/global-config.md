@@ -240,6 +240,7 @@ Absolute path to a program that runs every agent and every repository command, f
 - Git, push, PR and CI operations of the pipeline itself are not wrapped.
 - There is no unwrapped fallback. A wrapper that is missing or exits with an error fails the step.
 - Only `claude`, `codex` and `antigravity` support it. Any other agent is refused while it is set.
+- The wrapped agent may have a read-only Git directory. The pipeline itself starts rebases and merges, stages the files the agent resolved and concludes them. An agent that leaves conflict markers or edits a file without a conflict fails the step, and the branch goes back to where it was.
 - It is global only: repository config can neither set nor disable it.
 
 ### agent_path_override

@@ -442,6 +442,9 @@ func rebaseWithAgent(ctx context.Context, sctx *pipeline.StepContext, targetRef 
 		return fmt.Errorf("rebase onto %s failed (no conflicts detected)", targetRef)
 	}
 	sctx.Log("conflicts detected, asking agent to resolve...")
+	if agentsAreWrapped(sctx) {
+		return concludeConflictsForAgent(ctx, sctx, targetRef, false)
+	}
 	conflictFiles := rebaseConflictFiles(ctx, sctx.WorkDir)
 
 	prompt := fmt.Sprintf(
@@ -588,6 +591,9 @@ func mergeWithAgent(ctx context.Context, sctx *pipeline.StepContext, targetRef s
 		return fmt.Errorf("merge %s failed (no conflicts detected)", targetRef)
 	}
 	sctx.Log("conflicts detected, asking agent to resolve...")
+	if agentsAreWrapped(sctx) {
+		return concludeConflictsForAgent(ctx, sctx, targetRef, true)
+	}
 
 	prompt := fmt.Sprintf(
 		`Resolve git merge conflicts. Merging %s into the current branch has conflicts.

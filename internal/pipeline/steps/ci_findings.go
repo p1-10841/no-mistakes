@@ -508,6 +508,16 @@ type ciFixTargets struct {
 	BehindBase bool
 }
 
+// onlyRebase reports whether rebasing onto the base is the whole repair.
+func (t ciFixTargets) onlyRebase() bool {
+	for _, item := range t.Findings.Items {
+		if item.Category != types.FindingCategoryCIMergeConflict && item.Category != types.FindingCategoryCIBehindBase {
+			return false
+		}
+	}
+	return len(t.Findings.Items) > 0
+}
+
 func parseCIFixTargets(raw string) (ciFixTargets, error) {
 	if strings.TrimSpace(raw) == "" {
 		return ciFixTargets{}, nil
