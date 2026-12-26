@@ -12,6 +12,7 @@ import (
 
 	"github.com/kunchenguid/no-mistakes/internal/agent"
 	"github.com/kunchenguid/no-mistakes/internal/config"
+	"github.com/kunchenguid/no-mistakes/internal/pipeline"
 	"github.com/kunchenguid/no-mistakes/internal/scm"
 )
 
@@ -112,20 +113,29 @@ func TestWrappedConflictResolutionIsRefusedAndTheBranchRestored(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir, base, head, target := wrappedConflictRepo(t)
-			ag := &mockAgent{name: "test", runFn: func(_ context.Context, _ agent.RunOpts) (*agent.Result, error) {
-				return &agent.Result{Output: json.RawMessage(`{"summary":"done"}`)}, edit(dir)
-			}}
-			sctx := newTestContext(t, ag, dir, base, head, config.Commands{})
-			sctx.Config.ExecWrapper = "/usr/bin/true"
-			if err := rebaseWithAgent(context.Background(), sctx, target); err == nil {
-				t.Fatal("expected a refusal")
-			}
-			if got := gitCmd(t, dir, "rev-parse", "HEAD"); got != head {
-				t.Errorf("HEAD = %s, want %s", got, head)
-			}
-			if rebaseInProgress(context.Background(), dir) {
-				t.Error("rebase left in progress")
+			for operation, integrate := range map[string]func(context.Context, *pipeline.StepContext, string) error{"rebase": rebaseWithAgent, "merge": mergeWithAgent} {
+				dir, base, head, target := wrappedConflictRepo(t)
+				if err := os.WriteFile(filepath.Join(dir, "mine.txt"), []byte("mine\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				ag := &mockAgent{name: "test", runFn: func(_ context.Context, _ agent.RunOpts) (*agent.Result, error) {
+					return &agent.Result{Output: json.RawMessage(`{"summary":"done"}`)}, edit(dir)
+				}}
+				sctx := newTestContext(t, ag, dir, base, head, config.Commands{})
+				sctx.Config.ExecWrapper = "/usr/bin/true"
+				if err := integrate(context.Background(), sctx, target); err == nil {
+					t.Fatalf("%s: expected a refusal", operation)
+				}
+				if got := gitCmd(t, dir, "rev-parse", "HEAD"); got != head {
+					t.Errorf("%s: HEAD = %s, want %s", operation, got, head)
+				}
+				if rebaseInProgress(context.Background(), dir) || mergeInProgress(context.Background(), dir) {
+					t.Errorf("%s left in progress", operation)
+				}
+				// Nothing the agent wrote survives; a file that was there before does.
+				if got := gitCmd(t, dir, "status", "--porcelain"); got != "?? mine.txt" {
+					t.Errorf("%s: status = %q", operation, got)
+				}
 			}
 		})
 	}

@@ -34,10 +34,14 @@ func concludeConflictsForAgent(ctx context.Context, sctx *pipeline.StepContext, 
 	inProgress := func() bool {
 		return rebaseInProgress(ctx, sctx.WorkDir) || mergeInProgress(ctx, sctx.WorkDir)
 	}
+	untracked, err := untrackedPaths(ctx, sctx.WorkDir)
+	if err != nil {
+		return err
+	}
 	defer func() {
 		if err != nil {
-			// The step's own context may be what ended: the abort must still run.
-			_, _ = git.Run(context.WithoutCancel(ctx), sctx.WorkDir, operation, "--abort")
+			// The step's own context may be what ended: the restore must still run.
+			err = errors.Join(err, restoreAfterConflict(context.WithoutCancel(ctx), sctx.WorkDir, operation, untracked))
 		}
 	}()
 	for inProgress() {
@@ -48,9 +52,9 @@ func concludeConflictsForAgent(ctx context.Context, sctx *pipeline.StepContext, 
 		if len(files) == 0 {
 			return fmt.Errorf("%s onto %s stopped without conflicts", operation, targetRef)
 		}
-		before, err := unstagedPaths(ctx, sctx.WorkDir)
-		if err != nil {
-			return err
+		// The restore resets tracked files, so it must find no earlier edits.
+		if err := onlyConflictsDiffer(ctx, sctx.WorkDir, files, untracked); err != nil {
+			return fmt.Errorf("before the agent ran: %w", err)
 		}
 		if _, err := sctx.RunAgentContext(ctx, agent.RunOpts{
 			Prompt:     wrappedConflictPrompt(sctx, targetRef, operation, files),
@@ -60,14 +64,8 @@ func concludeConflictsForAgent(ctx context.Context, sctx *pipeline.StepContext, 
 		}); err != nil {
 			return fmt.Errorf("agent resolve conflicts: %w", err)
 		}
-		after, err := unstagedPaths(ctx, sctx.WorkDir)
-		if err != nil {
-			return err
-		}
-		for _, path := range after {
-			if !slices.Contains(files, path) && !slices.Contains(before, path) {
-				return fmt.Errorf("agent changed %q, which has no conflict", path)
-			}
+		if err := onlyConflictsDiffer(ctx, sctx.WorkDir, files, untracked); err != nil {
+			return fmt.Errorf("agent resolve conflicts: %w", err)
 		}
 		if _, err := git.Run(ctx, sctx.WorkDir, append([]string{"--literal-pathspecs", "add", "-A", "--"}, files...)...); err != nil {
 			return fmt.Errorf("stage resolved files: %w", err)
@@ -120,17 +118,60 @@ Instructions:
 	return testguidance.LateRepairPrompt(string(types.StepRebase), prompt)
 }
 
-// unstagedPaths lists files that differ from the index or are untracked.
-func unstagedPaths(ctx context.Context, workDir string) ([]string, error) {
+// onlyConflictsDiffer refuses worktree changes outside the conflicted files.
+// Files that were already untracked when the operation stopped are not staged
+// and stay as they are.
+func onlyConflictsDiffer(ctx context.Context, workDir string, conflicted, untrackedBefore []string) error {
 	changed, err := gitPaths(ctx, workDir, "diff", "--name-only", "-z")
 	if err != nil {
-		return nil, fmt.Errorf("list changed files: %w", err)
+		return fmt.Errorf("list changed files: %w", err)
 	}
-	untracked, err := gitPaths(ctx, workDir, "ls-files", "--others", "--exclude-standard", "-z")
+	untracked, err := untrackedPaths(ctx, workDir)
+	if err != nil {
+		return err
+	}
+	for _, path := range untracked {
+		if !slices.Contains(untrackedBefore, path) {
+			changed = append(changed, path)
+		}
+	}
+	for _, path := range changed {
+		if !slices.Contains(conflicted, path) {
+			return fmt.Errorf("%q changed, but it has no conflict", path)
+		}
+	}
+	return nil
+}
+
+// restoreAfterConflict aborts the operation and removes what the agent left, so
+// a later repair cannot commit it.
+func restoreAfterConflict(ctx context.Context, workDir, operation string, untrackedBefore []string) error {
+	if _, err := git.Run(ctx, workDir, operation, "--abort"); err != nil {
+		return fmt.Errorf("abort the %s: %w", operation, err)
+	}
+	if _, err := git.Run(ctx, workDir, "reset", "--hard", "HEAD"); err != nil {
+		return fmt.Errorf("restore tracked files: %w", err)
+	}
+	untracked, err := untrackedPaths(ctx, workDir)
+	if err != nil {
+		return err
+	}
+	added := slices.DeleteFunc(untracked, func(path string) bool { return slices.Contains(untrackedBefore, path) })
+	if len(added) == 0 {
+		return nil
+	}
+	if _, err := git.Run(ctx, workDir, append([]string{"--literal-pathspecs", "clean", "-f", "-q", "--"}, added...)...); err != nil {
+		return fmt.Errorf("remove files the agent added: %w", err)
+	}
+	return nil
+}
+
+func untrackedPaths(ctx context.Context, workDir string) ([]string, error) {
+	paths, err := gitPaths(ctx, workDir, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, fmt.Errorf("list untracked files: %w", err)
 	}
-	return append(changed, untracked...), nil
+	return paths, nil
 }
 
 // gitPaths runs a Git command that prints NUL-separated paths.
