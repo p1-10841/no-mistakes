@@ -2,6 +2,7 @@ package config
 
 import (
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ func TestQuotaRoutingOffByDefault(t *testing.T) {
 		t.Fatalf("quota_axi_path = %q, want empty (quota-axi on PATH)", cfg.QuotaRouting.QuotaAXIPath)
 	}
 	merged := Merge(cfg, &RepoConfig{})
-	if merged.QuotaRouting != cfg.QuotaRouting {
+	if !reflect.DeepEqual(merged.QuotaRouting, cfg.QuotaRouting) {
 		t.Fatalf("merged quota_routing = %#v, want the global values", merged.QuotaRouting)
 	}
 }
@@ -158,6 +159,32 @@ func TestQuotaProviderUsesExactFirstBidirectionalACPAliases(t *testing.T) {
 					t.Fatalf("selected=%s configured=%s exact=%v %s provider=%q want=%q", tc.selected, tc.configured, exact, surface, got, want)
 				}
 			}
+		}
+	}
+}
+
+func TestQuotaRoutingPeersAndPreference(t *testing.T) {
+	cfg, err := LoadGlobalFromBytes([]byte("quota_routing:\n  enabled: true\n  peers: [antigravity, pi]\n  prefer: pi\nagent_config:\n  pi:\n    quota_provider: codex\n    quota_account: codex-home\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := Merge(cfg, &RepoConfig{})
+	if !reflect.DeepEqual(merged.QuotaRouting.Peers, []types.AgentName{types.AgentAntigravity, types.AgentPi}) || merged.QuotaRouting.Prefer != types.AgentPi {
+		t.Fatalf("quota_routing = %+v", merged.QuotaRouting)
+	}
+	if got := merged.QuotaAccountFor(types.AgentPi); got != "codex-home" {
+		t.Fatalf("quota account = %q", got)
+	}
+	for name, body := range map[string]string{
+		"one peer":        "quota_routing:\n  peers: [pi]\n",
+		"unknown peer":    "quota_routing:\n  peers: [pi, nope]\n",
+		"repeated peer":   "quota_routing:\n  peers: [pi, pi]\n",
+		"stranger first":  "quota_routing:\n  peers: [pi, antigravity]\n  prefer: claude\n",
+		"prefer no peers": "quota_routing:\n  prefer: pi\n",
+		"blank account":   "agent_config:\n  pi:\n    quota_account: \" \"\n",
+	} {
+		if _, err := LoadGlobalFromBytes([]byte(body)); err == nil {
+			t.Errorf("%s was accepted", name)
 		}
 	}
 }

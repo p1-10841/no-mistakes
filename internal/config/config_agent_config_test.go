@@ -74,7 +74,7 @@ func TestLoadGlobal_AgentConfigRejectsBadInput(t *testing.T) {
 		{"unknown effort", "agent_config:\n  codex:\n    effort: turbo\n", "invalid effort"},
 		{"unknown knob", "agent_config:\n  codex:\n    temperature: 0.2\n", "temperature"},
 		{"unmappable model", "agent_config:\n  rovodev:\n    model: x\n", "cannot express model"},
-		{"unmappable effort", "agent_config:\n  antigravity:\n    effort: high\n", "cannot express effort"},
+		{"unmappable effort", "agent_config:\n  rovodev:\n    effort: high\n", "cannot express effort"},
 		{"acp effort", "agent_config:\n  cursor:\n    effort: high\n", "cannot express effort"},
 		{"devin effort", "agent_config:\n  devin:\n    effort: high\n", "acp_registry_overrides.devin"},
 		{"opencode bare model", "agent_config:\n  opencode:\n    model: gpt-5\n", "provider/model"},

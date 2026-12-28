@@ -238,6 +238,16 @@ var terminalNeedles = []struct {
 	{"quota_exceeded", "quota exceeded"},
 	{"quota exhausted", "quota exhausted"},
 	{"quota_exhausted", "quota exhausted"},
+	// codex prints "You've hit your usage limit"; pi names the plan in the same
+	// sentence; agy reports the group or the rolling window that ran out.
+	{"hit your usage limit", "usage limit"},
+	{"hit your chatgpt usage limit", "usage limit"},
+	{"usage limit reached", "usage limit"},
+	{"usage limit has been reached", "usage limit"},
+	{"usage_limit_reached", "usage limit"},
+	{"model quota reached", "quota reached"},
+	{"third-party quota reached", "quota reached"},
+	{"exhausted your quota", "quota exhausted"},
 }
 
 // classifyTransient reports whether an error message looks like a transient

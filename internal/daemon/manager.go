@@ -364,7 +364,7 @@ func newPipelineAgent(ctx context.Context, cfg *config.Config, evidenceRoot stri
 		if !ok {
 			continue
 		}
-		next, err := newReviewRoleAgent(ctx, cfg, entry, evidenceRoot, lookPath, environment)
+		next, err := newReviewRoleAgent(ctx, cfg, entry, evidenceRoot, lookPath, environment, record)
 		if err != nil {
 			_ = primary.Close()
 			for _, existing := range roles {
@@ -388,10 +388,11 @@ func newPipelineAgent(ctx context.Context, cfg *config.Config, evidenceRoot stri
 	}), record, nil
 }
 
-func newReviewRoleAgent(ctx context.Context, cfg *config.Config, entry config.ReviewAgent, evidenceRoot string, lookPath func(string) (string, error), environment runenv.Overlay) (agent.Agent, error) {
+func newReviewRoleAgent(ctx context.Context, cfg *config.Config, entry config.ReviewAgent, evidenceRoot string, lookPath func(string) (string, error), environment runenv.Overlay, record *quotarouting.Record) (agent.Agent, error) {
 	var created []agent.Agent
 	var models []string
-	for _, candidate := range append([]config.ReviewAgent{entry}, entry.Fallback...) {
+	chain := orderReviewPeers(append([]config.ReviewAgent{entry}, entry.Fallback...), cfg.QuotaRouting.Peers, record)
+	for _, candidate := range chain {
 		roleConfig := cfg.ForReviewAgent(candidate)
 		roleConfig.QuotaRouting.Enabled = false
 		next, _, err := newConfiguredAgent(ctx, roleConfig, evidenceRoot, lookPath, environment, nil)

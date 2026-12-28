@@ -1046,3 +1046,50 @@ func TestSelectAntigravityWithoutAModelDoesNotCombineQuotaGroups(t *testing.T) {
 		}
 	}
 }
+
+func peersSnapshot(t *testing.T, claude, gemini, codex string) *Snapshot {
+	t.Helper()
+	provider := func(name, account, rows string) string {
+		return `{"provider":"` + name + `","accountKeys":["` + account + `"],"quotaSemantics":{"status":"known","effectiveAvailability":[` + rows + `]}}`
+	}
+	return fixtureSnapshot(t, 5,
+		provider("claude", "default", claude),
+		provider("agy", "default", gemini+","+knownRow("claude_gpt", 0, exhaustedNow(), -5)),
+		provider("codex", "codex-home", codex))
+}
+
+func TestSelectWithPeersRanksOnlyThePeers(t *testing.T) {
+	const claude, agy, pi = types.AgentClaude, types.AgentAntigravity, types.AgentPi
+	low, high, spent := 1.0, 9.0, exhaustedNow()
+	candidates := []Candidate{
+		{Agent: claude, Model: "sonnet"},
+		{Agent: agy, Model: "gemini-4-neon-medium", Provider: "agy"},
+		{Agent: pi, Model: "local-proxy/gpt-6.1-terra", Provider: "codex", Account: "codex-home"},
+	}
+	for name, tc := range map[string]struct {
+		claude, gemini, codex string
+		prefer                types.AgentName
+		want                  []types.AgentName
+	}{
+		"claude stays first though it ranks last": {knownRow("all_models", 10, throughReset(), 0.1), knownRow("gemini", 80, throughReset(), low), knownRow("all_models", 80, throughReset(), high), "", []types.AgentName{claude, pi, agy}},
+		"a tie keeps the configured order":        {knownRow("all_models", 80, throughReset(), 5), knownRow("gemini", 80, throughReset(), low), knownRow("all_models", 80, throughReset(), low), "", []types.AgentName{claude, agy, pi}},
+		"a hand choice beats the ranking":         {knownRow("all_models", 80, throughReset(), 5), knownRow("gemini", 80, throughReset(), low), knownRow("all_models", 80, throughReset(), high), agy, []types.AgentName{claude, agy, pi}},
+		"a spent hand choice goes last":           {knownRow("all_models", 80, throughReset(), 5), knownRow("gemini", 0, spent, low), knownRow("all_models", 80, throughReset(), low), agy, []types.AgentName{claude, pi, agy}},
+		"a spent claude goes last":                {knownRow("all_models", 0, spent, 5), knownRow("gemini", 80, throughReset(), low), knownRow("all_models", 80, throughReset(), high), "", []types.AgentName{pi, agy, claude}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := SelectWithPeers(peersSnapshot(t, tc.claude, tc.gemini, tc.codex), candidates, defaultExpectedRunLength, Peers{Agents: []types.AgentName{agy, pi}, Prefer: tc.prefer})
+			if !slices.Equal(got.Order, tc.want) || got.Choice != tc.want[0] {
+				t.Fatalf("order = %v, choice = %s, want %v; evidence = %+v", got.Order, got.Choice, tc.want, got.Evidence)
+			}
+		})
+	}
+}
+
+func TestSelectWithPeersAppliesAHandChoiceWithoutASnapshot(t *testing.T) {
+	candidates := []Candidate{{Agent: types.AgentClaude}, {Agent: types.AgentAntigravity}, {Agent: types.AgentPi}}
+	got := SelectWithPeers(nil, candidates, defaultExpectedRunLength, Peers{Agents: []types.AgentName{types.AgentAntigravity, types.AgentPi}, Prefer: types.AgentPi})
+	if !slices.Equal(got.Order, []types.AgentName{types.AgentClaude, types.AgentPi, types.AgentAntigravity}) {
+		t.Fatalf("order = %v", got.Order)
+	}
+}

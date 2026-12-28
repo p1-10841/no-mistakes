@@ -21,6 +21,10 @@ type Candidate struct {
 	// it, so a caller cannot forget the built-ins and nothing is ever inferred
 	// from a model name.
 	Provider string
+	// Account is the agent's DECLARED quota_account from agent_config, "" when
+	// none. It names the published credential when the model prefix cannot,
+	// for example a Pi whose models go through a local proxy.
+	Account string
 }
 
 // Evidence records what the snapshot said about one candidate. It is the
@@ -119,6 +123,63 @@ func Lane(agent types.AgentName, model, provider string) string {
 		}
 	}
 	return ""
+}
+
+// Peers narrows quota ordering to a group of equivalent agents. Everyone else
+// keeps the configured position; only proof of exhaustion moves them back.
+type Peers struct {
+	// Agents share one tier. Empty means every candidate does, which is the
+	// ordering Select applies without peers.
+	Agents []types.AgentName
+	// Prefer names the peer an operator chose by hand. It leads its peers
+	// while it still has quota, whatever the ranking says.
+	Prefer types.AgentName
+}
+
+func (p Peers) has(name types.AgentName) bool {
+	return slices.Contains(p.Agents, name)
+}
+
+// SelectWithPeers is Select with the ranking confined to the peers: ranked
+// peers are dealt into the positions the peers occupy in the configured order.
+func SelectWithPeers(snapshot *Snapshot, candidates []Candidate, expectedRunLength time.Duration, peers Peers) Selection {
+	selection := Select(snapshot, candidates, expectedRunLength)
+	if len(peers.Agents) == 0 || len(candidates) == 0 {
+		return selection
+	}
+	eligible := make(map[types.AgentName]bool, len(candidates))
+	for i, candidate := range candidates {
+		eligible[candidate.Agent] = selection.Evidence[i].Eligible
+	}
+	var ranked []types.AgentName
+	for _, name := range selection.Order {
+		if peers.has(name) && eligible[name] {
+			ranked = append(ranked, name)
+		}
+	}
+	if i := slices.Index(ranked, peers.Prefer); i > 0 {
+		ranked = slices.Insert(slices.Delete(ranked, i, i+1), 0, peers.Prefer)
+	}
+	order := make([]types.AgentName, 0, len(candidates))
+	var spent []types.AgentName
+	for _, candidate := range candidates {
+		switch {
+		case !eligible[candidate.Agent]:
+			spent = append(spent, candidate.Agent)
+		case peers.has(candidate.Agent):
+			order = append(order, ranked[0])
+			ranked = ranked[1:]
+		default:
+			order = append(order, candidate.Agent)
+		}
+	}
+	selection.Order = append(order, spent...)
+	selection.Choice = selection.Order[0]
+	selection.Reason = "peers " + strings.Join(agentNamesText(peers.Agents), ", ") + " ranked by quota; other agents keep the configured order"
+	if peers.Prefer != "" {
+		selection.Reason += "; " + string(peers.Prefer) + " preferred by hand"
+	}
+	return selection
 }
 
 // Select orders candidates by quota evidence. It never fails and never
@@ -323,7 +384,10 @@ func evaluate(snapshot *Snapshot, candidate Candidate, expectedRunLength time.Du
 // matches.
 func bindRow(snapshot *Snapshot, candidate Candidate) (*Provider, bool) {
 	var fallback *Provider
-	lane := Lane(candidate.Agent, candidate.Model, candidate.Provider)
+	lane := candidate.Account
+	if lane == "" {
+		lane = Lane(candidate.Agent, candidate.Model, candidate.Provider)
+	}
 	nativeClaude := candidate.Agent == types.AgentClaude && candidate.Provider == "claude"
 	for i := range snapshot.Providers {
 		row := &snapshot.Providers[i]
@@ -368,8 +432,15 @@ func applicableRows(row *Provider, candidate Candidate) []EffectiveAvailability 
 		bare = strings.TrimSuffix(bare, "[1m]")
 	}
 	var rows []EffectiveAvailability
+	// quota-axi publishes agy quota per model group, never for the whole
+	// provider. Only a declared Gemini model on agy itself names its group.
+	antigravityGemini := candidate.Agent == types.AgentAntigravity && row.Provider == "agy" && strings.HasPrefix(candidate.Model, "gemini-")
 	for _, r := range row.QuotaSemantics.EffectiveAvailability {
 		scope := r.Scope
+		if antigravityGemini && scope == "gemini" {
+			rows = append(rows, r)
+			continue
+		}
 		if row.Provider == "codex" && bare != "" && scope == "model:"+bare {
 			return []EffectiveAvailability{r}
 		}

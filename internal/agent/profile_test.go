@@ -147,7 +147,7 @@ func TestNewWithOptions_RefusesUnmappableKnob(t *testing.T) {
 		profile agentcfg.Profile
 	}{
 		{types.AgentRovoDev, agentcfg.Profile{Model: "x"}},
-		{types.AgentAntigravity, agentcfg.Profile{Effort: agentcfg.EffortHigh}},
+		{types.AgentAntigravity, agentcfg.Profile{Effort: agentcfg.EffortMinimal}},
 		{types.AgentCursor, agentcfg.Profile{Effort: agentcfg.EffortHigh}},
 		{types.AgentDevin, agentcfg.Profile{Effort: agentcfg.EffortHigh}},
 		{types.AgentDevin, agentcfg.Profile{Model: "gpt-6-luna-medium", Effort: agentcfg.EffortLow}},

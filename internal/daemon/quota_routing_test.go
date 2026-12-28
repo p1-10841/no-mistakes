@@ -638,3 +638,83 @@ func TestQuotaRoutingUsesProvidersFromTheOtherACPSpelling(t *testing.T) {
 		}
 	}
 }
+
+// Reviewers are Antigravity and OpenAI on equal terms with Claude last; every
+// other step starts on Claude.
+func TestReviewerChainFollowsThePeerOrderOfTheRun(t *testing.T) {
+	const snapshot = `{"schemaVersion":5,"providers":[
+	 {"provider":"claude","accountKeys":["default"],"quotaSemantics":{"status":"known","effectiveAvailability":[{"scope":"all_models","status":"known","effectivePercentRemaining":40,"runway":{"status":"through_reset"},"selection":{"spendPriority":1}}]}},
+	 {"provider":"agy","accountKeys":["default"],"quotaSemantics":{"status":"known","effectiveAvailability":[{"scope":"gemini","status":"known","effectivePercentRemaining":20,"runway":{"status":"through_reset"},"selection":{"spendPriority":2}}]}},
+	 {"provider":"codex","accountKeys":["codex-home"],"quotaSemantics":{"status":"known","effectiveAvailability":[{"scope":"all_models","status":"known","effectivePercentRemaining":80,"runway":{"status":"through_reset"},"selection":{"spendPriority":8}}]}}
+	]}`
+	load := func(path, prefer string) *config.Config {
+		t.Helper()
+		global, err := config.LoadGlobalFromBytes([]byte(`agent: [claude, antigravity, pi]
+agent_config:
+  antigravity: {model: gemini-4-neon-medium, quota_provider: agy}
+  pi: {model: local-proxy/gpt-6.1-terra, quota_provider: codex, quota_account: codex-home}
+quota_routing:
+  enabled: true
+  quota_axi_path: ` + path + `
+  peers: [antigravity, pi]
+` + prefer + `review_agents:
+  reviewer:
+    agent: antigravity
+    model: gemini-4-neon-medium
+    fallback:
+      - {agent: pi, model: local-proxy/gpt-6.2-sol, effort: medium}
+      - {agent: claude, model: opus, effort: medium}
+  reviewer_after_round:
+    agent: antigravity
+    model: gemini-4-carbon-high
+    after_round: 3
+    fallback:
+      - {agent: pi, model: local-proxy/gpt-6.2-sol, effort: medium}
+      - {agent: claude, model: opus, effort: medium}
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return config.Merge(global, &config.RepoConfig{})
+	}
+	path := writeQuotaAXI(t, snapshot)
+	for name, tc := range map[string]struct {
+		path, prefer string
+		run, review  []types.AgentName
+	}{
+		"quota decides":         {path, "", []types.AgentName{"claude", "pi", "antigravity"}, []types.AgentName{"pi", "antigravity", "claude"}},
+		"hand choice":           {path, "  prefer: antigravity\n", []types.AgentName{"claude", "antigravity", "pi"}, []types.AgentName{"antigravity", "pi", "claude"}},
+		"hand choice, no quota": {writeQuotaAXIFail(t), "  prefer: pi\n", []types.AgentName{"claude", "pi", "antigravity"}, []types.AgentName{"pi", "antigravity", "claude"}},
+		"no quota evidence":     {writeQuotaAXIFail(t), "", []types.AgentName{"claude", "antigravity", "pi"}, []types.AgentName{"antigravity", "pi", "claude"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := load(tc.path, tc.prefer)
+			record := quotaRoutingRecordForRun(context.Background(), cfg, cfg.Agents)
+			if record == nil || !reflect.DeepEqual(record.Order, agentNamesLog(tc.run)) {
+				t.Fatalf("run record = %+v, want order %v", record, tc.run)
+			}
+			for role, model := range map[string]string{config.RoleReviewer: "gemini-4-neon-medium", config.RoleReviewerAfterRound: "gemini-4-carbon-high"} {
+				entry := cfg.ReviewAgents[role]
+				chain := orderReviewPeers(append([]config.ReviewAgent{entry}, entry.Fallback...), cfg.QuotaRouting.Peers, record)
+				var got []types.AgentName
+				for _, candidate := range chain {
+					got = append(got, candidate.Agent)
+					if candidate.Agent == types.AgentAntigravity && candidate.Model != model {
+						t.Fatalf("%s runs Antigravity on %s, want %s", role, candidate.Model, model)
+					}
+				}
+				if !reflect.DeepEqual(got, tc.review) {
+					t.Fatalf("%s chain = %v, want %v", role, got, tc.review)
+				}
+				ag, err := newReviewRoleAgent(context.Background(), cfg, entry, t.TempDir(), fakeLookPath, runenv.Overlay{}, record)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ag.Name() != string(tc.review[0]) {
+					t.Fatalf("%s starts on %s, want %s", role, ag.Name(), tc.review[0])
+				}
+				_ = ag.Close()
+			}
+		})
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/kunchenguid/no-mistakes/internal/agentcfg"
 	"github.com/kunchenguid/no-mistakes/internal/config"
@@ -40,20 +41,57 @@ func quotaRoutingRecordForRun(ctx context.Context, cfg *config.Config, agents []
 			Agent:    name,
 			Model:    agentcfg.EffectiveModel(name, profile, cfg.AgentArgsFor(name)),
 			Provider: provider,
+			Account:  cfg.QuotaAccountFor(name),
 		})
 	}
 
+	peers := quotarouting.Peers{Agents: cfg.QuotaRouting.Peers, Prefer: cfg.QuotaRouting.Prefer}
 	snapshot, err := quotarouting.ReadSnapshot(ctx, cfg.QuotaRouting.QuotaAXIPath, cfg.QuotaRouting.ReadTimeout)
 	if err != nil {
 		slog.Warn("quota routing: keeping the configured order", "error", err)
-		return quotarouting.NewFailureRecord(true, configured, err.Error())
+		record := quotarouting.NewFailureRecord(true, configured, err.Error())
+		if peers.Prefer != "" {
+			// A hand choice needs no evidence, so an unreadable quota-axi must
+			// not silently undo it.
+			selection := quotarouting.SelectWithPeers(nil, candidates, cfg.QuotaRouting.ExpectedRunLength, peers)
+			record = quotarouting.NewRecord(true, configured, selection.Order, selection)
+			record.Reason = err.Error() + "; " + string(peers.Prefer) + " preferred by hand"
+		}
+		return record
 	}
-	selection := quotarouting.Select(snapshot, candidates, cfg.QuotaRouting.ExpectedRunLength)
+	selection := quotarouting.SelectWithPeers(snapshot, candidates, cfg.QuotaRouting.ExpectedRunLength, peers)
 	if selection.Choice != configured[0] {
 		slog.Info("quota routing: reordered agents by quota evidence",
 			"head", string(selection.Choice), "configured_head", string(configured[0]), "order", agentNamesLog(selection.Order))
 	}
 	return quotarouting.NewRecord(true, configured, selection.Order, selection)
+}
+
+// orderReviewPeers deals the peers of a reviewer chain into the positions they
+// occupy, following the order this run already recorded. It reads no second
+// snapshot, so a recovered run rebuilds the same chain, and it leaves the chain
+// alone when the run has no record or no peers are configured.
+func orderReviewPeers(chain []config.ReviewAgent, peers []types.AgentName, record *quotarouting.Record) []config.ReviewAgent {
+	if record == nil || !record.Enabled || len(peers) == 0 {
+		return chain
+	}
+	var positions []int
+	var names []types.AgentName
+	byName := map[types.AgentName][]config.ReviewAgent{}
+	for i, candidate := range chain {
+		if !slices.Contains(peers, candidate.Agent) {
+			continue
+		}
+		positions = append(positions, i)
+		names = append(names, candidate.Agent)
+		byName[candidate.Agent] = append(byName[candidate.Agent], candidate)
+	}
+	ordered := slices.Clone(chain)
+	for i, name := range record.OrderedAgents(names) {
+		ordered[positions[i]] = byName[name][0]
+		byName[name] = byName[name][1:]
+	}
+	return ordered
 }
 
 func agentNamesLog(names []types.AgentName) []string {

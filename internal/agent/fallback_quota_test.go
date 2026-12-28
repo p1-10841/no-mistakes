@@ -185,10 +185,15 @@ func TestFallbackWithoutQuotaSwitchNeverMovesOnAQuotaError(t *testing.T) {
 
 func TestFallbackQuotaSwitchRecognizesEveryExistingQuotaShape(t *testing.T) {
 	for name, quotaErr := range map[string]error{
-		"free usage limit":         errors.New("claude failed: You have hit your free usage limit"),
-		"insufficient quota":       errors.New("codex failed: insufficient quota"),
-		"exceeded current quota":   errors.New("codex failed: You exceeded your current quota, please check your plan and billing details"),
-		"quota exhausted":          errors.New("grok failed: quota exhausted"),
+		"free usage limit":       errors.New("claude failed: You have hit your free usage limit"),
+		"insufficient quota":     errors.New("codex failed: insufficient quota"),
+		"exceeded current quota": errors.New("codex failed: You exceeded your current quota, please check your plan and billing details"),
+		"quota exhausted":        errors.New("grok failed: quota exhausted"),
+		// Recorded from real runs.
+		"codex plan limit": errors.New("codex exited: exit status 1: You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro) or try again at 3:10 AM."),
+		// Phrases from the agy 1.6 changelog.
+		"agy model quota":          errors.New("antigravity exited: Model quota reached"),
+		"agy rolling window":       errors.New("antigravity exited: 5-hour usage limit reached"),
 		"claude usage limit event": &claudeAPIError{Status: 429, usageLimitReached: true, Message: "rate limited"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -206,6 +211,8 @@ func TestIsQuotaExhaustionError_RejectsNonQuotaErrors(t *testing.T) {
 		"transient":        errors.New("claude failed: overloaded_error"),
 		"unavailable":      errors.New(`claude start: executable file not found`),
 		"structured parse": errors.New(`codex output parse: invalid JSON`),
+		"rate limit":       errors.New("antigravity exited: 429 rate limit, retry in 3s"),
+		"disk quota":       errors.New("write result: disk full"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if IsQuotaExhaustionError(err) {

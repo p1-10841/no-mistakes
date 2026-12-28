@@ -214,6 +214,8 @@ type GlobalConfig struct {
 	// global-only for the same reason: it decides which credential pool a
 	// run's quota evidence is read from.
 	QuotaProviders map[string]string `yaml:"-"`
+	// QuotaAccounts is the same map for quota_account.
+	QuotaAccounts map[string]string `yaml:"-"`
 	// ReviewAgents selects independent review-loop harnesses and profiles.
 	// Global-only: repository input must not select credential/model profiles.
 	ReviewAgents map[string]ReviewAgent `yaml:"review_agents"`
@@ -944,6 +946,7 @@ type Config struct {
 	// GlobalConfig.QuotaRouting); no repository layer can set either.
 	QuotaRouting              QuotaRouting
 	QuotaProviders            map[string]string
+	QuotaAccounts             map[string]string
 	ReviewAgents              map[string]ReviewAgent
 	CITimeout                 time.Duration
 	StepQuietWarning          time.Duration
@@ -1383,10 +1386,12 @@ type Worktree struct {
 
 // QuotaRoutingRaw is the on-disk YAML shape of the quota_routing block.
 type QuotaRoutingRaw struct {
-	Enabled           *bool  `yaml:"enabled"`
-	ExpectedRunLength string `yaml:"expected_run_length"`
-	ReadTimeout       string `yaml:"read_timeout"`
-	QuotaAXIPath      string `yaml:"quota_axi_path"`
+	Enabled           *bool             `yaml:"enabled"`
+	ExpectedRunLength string            `yaml:"expected_run_length"`
+	ReadTimeout       string            `yaml:"read_timeout"`
+	QuotaAXIPath      string            `yaml:"quota_axi_path"`
+	Peers             []types.AgentName `yaml:"peers"`
+	Prefer            types.AgentName   `yaml:"prefer"`
 }
 
 // QuotaRouting is the resolved, opt-in, global-only quota-aware agent
@@ -1408,12 +1413,23 @@ type QuotaRouting struct {
 	ReadTimeout time.Duration
 	// QuotaAXIPath names the executable; empty means "quota-axi" on PATH.
 	QuotaAXIPath string
+	// Peers are the agents ordered by quota. The others keep the configured
+	// position, and reviewer fallback chains follow the same peer order.
+	// Empty keeps the original behavior: every agent is ranked, no reviewer is.
+	Peers []types.AgentName
+	// Prefer is the peer an operator put first by hand; empty means quota decides.
+	Prefer types.AgentName
 }
 
 // QuotaProviderFor returns the agent's declared quota-axi provider id from
 // its agent_config entry, "" when none.
 func (c *GlobalConfig) QuotaProviderFor(agent types.AgentName) string {
 	return agentSettingFor(c.QuotaProviders, agent)
+}
+
+// QuotaAccountFor returns the agent's declared quota-axi account, "" when none.
+func (c *Config) QuotaAccountFor(agent types.AgentName) string {
+	return agentSettingFor(c.QuotaAccounts, agent)
 }
 
 // QuotaProviderFor is the effective-config accessor for the same map (see
@@ -1681,6 +1697,11 @@ session_reuse: true
 #   read_timeout: 15s
 #   # Executable to run. Default: quota-axi on PATH.
 #   quota_axi_path: quota-axi
+#   # Rank only these agents, inside the positions they hold in the list. The
+#   # reviewer chains that name them follow the same order.
+#   peers: [antigravity, codex]
+#   # Peer to run first while it has quota, whatever the ranking says.
+#   prefer: antigravity
 
 # Log level for daemon output
 # Options: debug, info, warn, error
@@ -1699,12 +1720,13 @@ log_level: info
 # Model and reasoning effort per agent, in one common spelling (optional, global
 # only). no-mistakes maps these down to whatever the harness actually uses:
 # --model/--effort for claude and copilot, -m plus -c model_reasoning_effort for
-# codex, --model/--reasoning-effort for grok, --model/--thinking for pi, the
+# codex, --model/--reasoning-effort for grok, --model/--thinking for pi,
+# --model/--effort for antigravity, the
 # session-message body for opencode (its model needs the provider/model form),
 # and acpx --model for cursor, devin, and acp:<target>. Effort is one of
 # minimal, low, medium, high, xhigh, max; a harness rejects any level it does not
-# implement. rovodev and antigravity expose no mechanism no-mistakes can set, so
-# agent_config is refused for them; agent_args_override remains an escape hatch
+# implement. rovodev exposes no mechanism no-mistakes can set, so
+# agent_config is refused for it; agent_args_override remains an escape hatch
 # only if your installed CLI build accepts a suitable flag.
 # agent_config:
 #   codex:
@@ -2321,6 +2343,9 @@ type agentProfileRaw struct {
 	Model         string `yaml:"model"`
 	Effort        string `yaml:"effort"`
 	QuotaProvider string `yaml:"quota_provider"`
+	// QuotaAccount names the published quota-axi account when the model prefix
+	// cannot, for example when Pi reaches the models through a local proxy.
+	QuotaAccount string `yaml:"quota_account"`
 }
 
 // parseAgentConfig validates the agent_config map and resolves it to
@@ -2328,26 +2353,32 @@ type agentProfileRaw struct {
 // Every knob is checked against what the named harness can actually express, so
 // an unmappable request fails at load rather than being silently dropped at
 // run time.
-func parseAgentConfig(raw map[string]agentProfileRaw) (map[string]agentcfg.Profile, map[string]string, error) {
+func parseAgentConfig(raw map[string]agentProfileRaw) (map[string]agentcfg.Profile, map[string]string, map[string]string, error) {
 	profiles := make(map[string]agentcfg.Profile, len(raw))
 	providers := make(map[string]string, len(raw))
+	accounts := make(map[string]string, len(raw))
 	for name, entry := range raw {
 		agentName := types.AgentName(name)
 		if !agentcfg.Known(agentName) {
-			return nil, nil, fmt.Errorf("invalid agent name in agent_config: %q (valid: %s, cursor, devin, acp:<target>)", name, strings.Join(agentNamesText(agentcfg.Agents()), ", "))
+			return nil, nil, nil, fmt.Errorf("invalid agent name in agent_config: %q (valid: %s, cursor, devin, acp:<target>)", name, strings.Join(agentNamesText(agentcfg.Agents()), ", "))
 		}
 		effort, err := agentcfg.ParseEffort(entry.Effort)
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid agent_config.%s: %w", name, err)
+			return nil, nil, nil, fmt.Errorf("invalid agent_config.%s: %w", name, err)
 		}
 		profile := agentcfg.Profile{Model: strings.TrimSpace(entry.Model), Effort: effort}
 		if err := agentcfg.Validate(agentName, profile); err != nil {
-			return nil, nil, fmt.Errorf("invalid agent_config.%s: %w", name, err)
+			return nil, nil, nil, fmt.Errorf("invalid agent_config.%s: %w", name, err)
 		}
 		if provider := strings.TrimSpace(entry.QuotaProvider); provider != "" {
 			providers[name] = provider
 		} else if entry.QuotaProvider != "" {
-			return nil, nil, fmt.Errorf("invalid agent_config.%s: quota_provider must not be blank", name)
+			return nil, nil, nil, fmt.Errorf("invalid agent_config.%s: quota_provider must not be blank", name)
+		}
+		if account := strings.TrimSpace(entry.QuotaAccount); account != "" {
+			accounts[name] = account
+		} else if entry.QuotaAccount != "" {
+			return nil, nil, nil, fmt.Errorf("invalid agent_config.%s: quota_account must not be blank", name)
 		}
 		if profile.IsZero() {
 			continue
@@ -2357,10 +2388,13 @@ func parseAgentConfig(raw map[string]agentProfileRaw) (map[string]agentcfg.Profi
 	if len(providers) == 0 {
 		providers = nil
 	}
-	if len(profiles) == 0 {
-		return nil, providers, nil
+	if len(accounts) == 0 {
+		accounts = nil
 	}
-	return profiles, providers, nil
+	if len(profiles) == 0 {
+		return nil, providers, accounts, nil
+	}
+	return profiles, providers, accounts, nil
 }
 
 func agentNamesText(names []types.AgentName) []string {
@@ -2835,12 +2869,13 @@ func LoadGlobalFromBytes(data []byte) (*GlobalConfig, error) {
 		cfg.AgentArgsOverride = raw.AgentArgsOverride
 	}
 	if raw.AgentConfig != nil {
-		profiles, providers, err := parseAgentConfig(raw.AgentConfig)
+		profiles, providers, accounts, err := parseAgentConfig(raw.AgentConfig)
 		if err != nil {
 			return nil, err
 		}
 		cfg.AgentConfig = profiles
 		cfg.QuotaProviders = providers
+		cfg.QuotaAccounts = accounts
 	}
 	if err := validateReviewAgents(raw.ReviewAgents); err != nil {
 		return nil, err
@@ -3734,6 +3769,24 @@ func applyQuotaRoutingOverrides(dst *QuotaRouting, raw QuotaRoutingRaw) error {
 	} else if raw.QuotaAXIPath != "" {
 		return fmt.Errorf("quota_routing.quota_axi_path must not be blank")
 	}
+	seen := make(map[types.AgentName]bool, len(raw.Peers))
+	for _, name := range raw.Peers {
+		if !agentcfg.Known(name) {
+			return fmt.Errorf("quota_routing.peers must name explicit agents, got %q", name)
+		}
+		if seen[name] {
+			return fmt.Errorf("quota_routing.peers names %q twice", name)
+		}
+		seen[name] = true
+	}
+	if len(raw.Peers) == 1 {
+		return fmt.Errorf("quota_routing.peers needs at least two agents")
+	}
+	if raw.Prefer != "" && !seen[raw.Prefer] {
+		return fmt.Errorf("quota_routing.prefer must be one of quota_routing.peers, got %q", raw.Prefer)
+	}
+	dst.Peers = raw.Peers
+	dst.Prefer = raw.Prefer
 	return nil
 }
 
@@ -4195,6 +4248,7 @@ func merge(global *GlobalConfig, repo *RepoConfig, override *RepositoryOverride)
 		AgentConfig:               global.AgentConfig,
 		QuotaRouting:              global.QuotaRouting,
 		QuotaProviders:            global.QuotaProviders,
+		QuotaAccounts:             global.QuotaAccounts,
 		ReviewAgents:              global.ReviewAgents,
 		CITimeout:                 global.CITimeout,
 		StepQuietWarning:          global.StepQuietWarning,

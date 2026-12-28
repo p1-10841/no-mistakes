@@ -224,6 +224,13 @@ func unsupported() knob { return knob{mechanism: MechanismUnsupported} }
 // requireProviderModel enforces opencode's provider/model spelling, which the
 // session-message body requires as two separate fields. Catching it at
 // validation time is what keeps a bare "gpt-5" from being silently dropped.
+func refuseMinimalEffort(value string) error {
+	if value == string(EffortMinimal) {
+		return fmt.Errorf("%q is not a level the agy CLI accepts (use low, medium, high, xhigh or max)", value)
+	}
+	return nil
+}
+
 func requireProviderModel(value string) error {
 	if _, _, ok := SplitProviderModel(value); !ok {
 		return fmt.Errorf("model %q must use opencode's provider/model form (for example openai/gpt-5)", value)
@@ -295,11 +302,15 @@ var harnesses = map[types.AgentName]harness{
 		effort: knob{mechanism: MechanismRequest},
 	},
 	// rovodev is driven through `acli rovodev serve` plus a REST session API
-	// that takes no model parameter, and antigravity's agy CLI parses flags
-	// strictly. Neither has a mechanism no-mistakes can set, so both knobs are
-	// refused here rather than emitted and silently ignored.
-	types.AgentRovoDev:     {model: unsupported(), effort: unsupported()},
-	types.AgentAntigravity: {model: unsupported(), effort: unsupported()},
+	// that takes no model parameter, so both knobs are refused here rather than
+	// emitted and silently ignored.
+	types.AgentRovoDev: {model: unsupported(), effort: unsupported()},
+	// agy 1.6 documents both flags for the current CLI session. It has no
+	// "minimal" level, so that one is refused at load instead of at launch.
+	types.AgentAntigravity: {
+		model:  knob{mechanism: MechanismArgs, args: flagArgs("--model"), pinned: flagPinned("--model")},
+		effort: knob{mechanism: MechanismArgs, args: flagArgs("--effort"), pinned: flagPinned("--effort"), validate: refuseMinimalEffort},
+	},
 }
 
 // acpHarness covers every ACP-driven name: the first-class aliases (cursor, devin) and
