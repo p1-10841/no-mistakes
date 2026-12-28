@@ -76,6 +76,9 @@ func (a *piAgent) runOnce(ctx context.Context, opts RunOpts, strict bool) (*Resu
 	cmd := exec.CommandContext(ctx, a.bin, args...)
 	cmd.Dir = opts.CWD
 	cmd.Env = a.gitSafeEnv(opts.CWD, opts.Env)
+	if err := a.wrap(cmd, "pi", opts); err != nil {
+		return nil, fmt.Errorf("pi exec wrapper: %w", err)
+	}
 	shellenv.ConfigureShellCommand(cmd)
 
 	stdin, err := cmd.StdinPipe()

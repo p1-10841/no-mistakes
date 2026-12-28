@@ -82,6 +82,9 @@ func (a *piAgent) structuredOutputPath(ctx context.Context, opts RunOpts) (bool,
 		cmd := exec.CommandContext(probeCtx, a.bin, "--version")
 		cmd.Dir = opts.CWD
 		cmd.Env = a.gitSafeEnv(opts.CWD, opts.Env)
+		if err := a.wrap(cmd, "pi", opts); err != nil {
+			return false, fmt.Sprintf("pi exec wrapper: %v", err)
+		}
 		shellenv.ConfigureShellCommand(cmd)
 		out, err := shellenv.OutputShellCommand(cmd)
 		if err != nil {

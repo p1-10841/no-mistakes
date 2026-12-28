@@ -1371,9 +1371,9 @@ func NewWithOptions(name types.AgentName, bin string, extraArgs []string, opts O
 	// unconfined while the operator believes every agent is wrapped.
 	if opts.ExecWrapper != "" {
 		switch name {
-		case types.AgentClaude, types.AgentCodex, types.AgentAntigravity:
+		case types.AgentClaude, types.AgentCodex, types.AgentPi, types.AgentAntigravity:
 		default:
-			return nil, fmt.Errorf("agent %q does not support exec_wrapper; use claude, codex or antigravity, or unset exec_wrapper in ~/.no-mistakes/config.yaml", name)
+			return nil, fmt.Errorf("agent %q does not support exec_wrapper; use claude, codex, pi or antigravity, or unset exec_wrapper in ~/.no-mistakes/config.yaml", name)
 		}
 	}
 	if target, ok := types.ACPTargetFor(name); ok {
@@ -1408,7 +1408,7 @@ func NewWithOptions(name types.AgentName, bin string, extraArgs []string, opts O
 			bin:                    bin,
 			extraArgs:              extraArgs,
 			disableProjectSettings: opts.DisableProjectSettings,
-			subprocessContext:      newSubprocessContext(opts.Environment),
+			subprocessContext:      subprocess,
 		}, nil
 	case types.AgentCopilot:
 		return &copilotAgent{bin: bin, extraArgs: extraArgs, subprocessContext: newSubprocessContext(opts.Environment)}, nil
