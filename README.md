@@ -1,3 +1,44 @@
+# no-mistakes, brus version
+
+> [!NOTE]
+> This is a personal fork of [**no-mistakes**](https://github.com/kunchenguid/no-mistakes) by [Kun Chen](https://github.com/kunchenguid), who designed and wrote it.
+> It is not the official project and its author does not endorse or support it.
+> For the original tool, its releases and its documentation, go to the [upstream repository](https://github.com/kunchenguid/no-mistakes).
+
+It follows the stable upstream releases and adds a few changes on top. The current base is **v1.106.1**.
+
+## What this version adds
+
+| Change | What it does |
+| --- | --- |
+| **Sandbox hook** (`exec_wrapper`) | Runs every agent and every repository command under a program you choose, such as an operating-system sandbox. If the wrapper does not start, the step fails: nothing runs without it. |
+| **Conflicts under a sandbox** | The agent only edits the conflicted files. The pipeline does the Git work and restores the branch if the result is refused. |
+| **Pi under the wrapper** | `pi` can run with `exec_wrapper`, next to `claude`, `codex` and `antigravity`. |
+| **Equivalent agents** (`quota_routing.peers`, `prefer`) | Ranks the agents you consider equal by remaining quota, reviewers included. You can also put one first by hand. |
+| **Model and effort for Antigravity** | `agent_config` accepts `model` and `effort` for `antigravity`. |
+| **More quota messages recognised** | A used-up plan on Codex, Pi or Antigravity moves the run to the next agent. |
+
+The options are described in the [global configuration reference](docs/src/content/docs/reference/global-config.md).
+The sandbox itself is not included: `exec_wrapper` takes the path of your own program.
+
+## Use this version
+
+The install commands in the original README below install the **official** release, without these changes.
+To build this version, clone this branch and run:
+
+```sh
+make build
+```
+
+## Credits and license
+
+no-mistakes is copyright (c) 2026 Kun Chen and is released under the [MIT License](LICENSE), which is kept unchanged here. The changes in this fork are released under the same license.
+Please report problems with these changes here, and not to the original author.
+
+---
+
+*The original README follows, unchanged.*
+
 <h1 align="center"><code>git push no-mistakes</code></h1>
 <p align="center">
   <a href="https://github.com/kunchenguid/no-mistakes/actions/workflows/release.yml"
